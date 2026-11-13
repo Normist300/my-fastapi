@@ -9,6 +9,7 @@ from app.core.exceptions import (
     TaskNotFound,
     UserNotFound,
     GroupAccessDenied,
+    GroupNotFound,
 )
 
 logger = logging.getLogger(__name__)
@@ -18,26 +19,37 @@ class TaskService:
     def __init__(self, uow: AbstractUnitOfWork) -> None:
         self.uow = uow
 
-    async def _check_group_access(
+    async def _ensure_group_access(
         self, group_id: uuid.UUID | None, user_id: uuid.UUID
-    ) -> bool:
-        if (
-            group_id is not None
-            and not await self.uow.group.is_member(user_id, group_id)
+    ) -> None:
+        if group_id is None:
+            return
+        group = await self.uow.group.get_one(group_id)
+        if group is None:
+            raise GroupNotFound(group_id)
+        if group.owner_id != user_id and not await self.uow.group.is_member(
+            user_id, group_id
         ):
-            return False
-        return True
+            raise GroupAccessDenied(group_id, user_id)
 
-    async def _get_and_check_general_access(
+    async def _validate_assignee(
+        self, group_id: uuid.UUID | None, assignee_id: uuid.UUID | None
+    ) -> None:
+        if assignee_id is None:
+            return
+        if await self.uow.users.get_one(assignee_id) is None:
+            raise UserNotFound(assignee_id)
+        await self._ensure_group_access(group_id, assignee_id)
+
+    async def _get_and_check_task_access(
         self, task_id: uuid.UUID, user_id: uuid.UUID
     ) -> Task:
         task = await self.uow.tasks.get_one(task_id)
         if task is None:
             raise TaskNotFound(task_id)
-        elif self._check_group_access(task.group_id, user_id):
-            raise GroupAccessDenied(task.group_id, user_id)
-        elif task.group_id is None and task.created_by_id != user_id:
+        if task.group_id is None and task.created_by_id != user_id:
             raise TaskAccessDenied(task_id, user_id)
+        await self._ensure_group_access(task.group_id, user_id)
         return task
         
 
@@ -45,8 +57,8 @@ class TaskService:
         async with self.uow:
             if await self.uow.users.get_one(user_id) is None:
                 raise UserNotFound(user_id)
-            elif self._check_group_access(data.group_id, user_id):
-                raise GroupAccessDenied(data.group_id, user_id)
+            await self._ensure_group_access(data.group_id, user_id)
+            await self._validate_assignee(data.group_id, data.assignee_id)
 
             task = Task(
                 **data.model_dump(),
@@ -65,10 +77,10 @@ class TaskService:
 
     async def get(self, task_id: uuid.UUID, user_id: uuid.UUID) -> TaskRead:
         async with self.uow:
-            task = await self._get_and_check_general_access(task_id, user_id)
+            task = await self._get_and_check_task_access(task_id, user_id)
             return TaskRead.model_validate(task)
 
-    async def get_all_users_task(
+    async def get_all_task_created_by_user(
         self,
         user_id: uuid.UUID,
         *,
@@ -76,7 +88,7 @@ class TaskService:
         offset: int,
     ) -> list[TaskRead]:
         async with self.uow:
-            tasks = await self.uow.tasks.get_all_users_task(
+            tasks = await self.uow.tasks.get_all_created_by_user(
                 user_id, limit=limit, offset=offset
             )
 
@@ -86,8 +98,9 @@ class TaskService:
         self, task_id: uuid.UUID, user_id: uuid.UUID, data: TaskUpdate
     ) -> TaskRead:
         async with self.uow:
-            task = await self._get_and_check_general_access(task_id, user_id)
+            task = await self._get_and_check_task_access(task_id, user_id)
 
+            await self._validate_assignee(task.group_id, data.assignee_id)
             for field, value in data.model_dump(exclude_unset=True).items():
                 setattr(task, field, value)
             await self.uow.commit()
@@ -102,7 +115,7 @@ class TaskService:
 
     async def delete(self, task_id: uuid.UUID, user_id: uuid.UUID) -> None:
         async with self.uow:
-            await self._get_and_check_general_access(task_id, user_id)
+            await self._get_and_check_task_access(task_id, user_id)
 
             await self.uow.tasks.delete(task_id)
             await self.uow.commit()
@@ -115,9 +128,9 @@ class TaskService:
 
     async def delete_all(self, user_id: uuid.UUID) -> None:
         async with self.uow:
-            if await self.uow.tasks.count_by_owner(user_id) == 0:
+            if await self.uow.tasks.count_personal_by_author(user_id) == 0:
                 raise TaskNotFound()
-            await self.uow.tasks.delete_all(user_id)
+            await self.uow.tasks.delete_all_except_groups_tasks(user_id)
             await self.uow.commit()
 
             logger.info(

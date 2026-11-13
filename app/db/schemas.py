@@ -65,6 +65,10 @@ class UserPublic(IDMixin, TimestampMixin, ORMReadMixin):
     full_name: str | None = Field(default=None, max_length=255)
 
 
+class UserRegistered(UserPublic):
+    email: EmailStr
+
+
 class UserRead(UserBase, IDMixin, TimestampMixin, ORMReadMixin): ...
 
 
@@ -80,12 +84,12 @@ class TaskBase(GroupsIdsMixin):
     status: TaskStatus = TaskStatus.TODO
 
 
-class TaskCreate(TaskBase):
+class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=255)
     status: TaskStatus = TaskStatus.TODO
-    group_id: uuid.UUID | None
-    assignee_id:  uuid.UUID | None
+    group_id: uuid.UUID | None = None
+    assignee_id: uuid.UUID | None = None
 
 
 class TaskUpdate(BaseModel):
@@ -94,7 +98,7 @@ class TaskUpdate(BaseModel):
     # title: str | MISSING = Field(default=MISSING, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=255)
     status: TaskStatus = TaskStatus.TODO
-    assignee_id:  uuid.UUID | None
+    assignee_id: uuid.UUID | None = None
 
 
 
@@ -122,7 +126,8 @@ class GroupMemberBase(BaseModel):
     group_id: uuid.UUID
     user_id: uuid.UUID
 
-class GroupMemberCreate(GroupMemberBase): ...
+class GroupMemberCreate(BaseModel):
+    user_id: uuid.UUID
 
 class GroupMemberRead(GroupMemberBase, TimestampMixin, ORMReadMixin): ...
 #endregion

@@ -9,7 +9,8 @@ from app.core.exceptions import (
     GroupMemberNotFound,
     GroupNotFound,
     GroupAccessDenied,
-    GroupMemberAlreadyExists
+    GroupMemberAlreadyExists,
+    UserNotFound,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,12 +50,14 @@ class GroupService:
             group = await self.uow.group.get_one(group_id)
             if group is None:
                 raise GroupNotFound(group_id)
-
             return GroupRead.model_validate(group)
 
     async def update_group(self, owner_id: uuid.UUID, group_id: uuid.UUID, data: GroupUpdate) -> GroupRead:
         async with self.uow:
             group = await self._get_group_and_ensure_owner(owner_id, group_id)
+            if "name" in data.model_fields_set and data.name != group.name:
+                if await self.uow.group.get_by_name(data.name) is not None:
+                    raise GroupAlreadyExists(data.name)
 
             for field, value in data.model_dump(exclude_unset=True).items():
                 setattr(group, field, value)
@@ -83,7 +86,9 @@ class GroupService:
     async def add_member(self, owner_id: uuid.UUID, user_id: uuid.UUID, group_id: uuid.UUID) -> GroupMemberRead:
         async with self.uow:
             await self._get_group_and_ensure_owner(owner_id, group_id)
-            if await self.uow.group.is_member(user_id, group_id) is not None:
+            if await self.uow.users.get_one(user_id) is None:
+                raise UserNotFound(user_id)
+            if await self.uow.group.is_member(user_id, group_id):
                 raise GroupMemberAlreadyExists(user_id, group_id)
             group_member = await self.uow.group.add_member(user_id, group_id)
             await self.uow.commit()
@@ -99,26 +104,26 @@ class GroupService:
     async def remove_member(self, owner_id: uuid.UUID, user_id: uuid.UUID, group_id: uuid.UUID) -> None:
         async with self.uow:
             await self._get_group_and_ensure_owner(owner_id, group_id)
-            if await self.uow.group.is_member(user_id, group_id) is None:
+            if not await self.uow.group.is_member(user_id, group_id):
                 raise GroupMemberNotFound(user_id, group_id)
             await self.uow.group.remove_member(user_id, group_id)
             await self.uow.commit()
 
             logger.info(
-                "User removed from group | user_id=%s",
+                "User removed from group | user_id=%s | group_id=%s",
                 user_id,
                 group_id,
             )
 
     async def leave_member(self, user_id: uuid.UUID, group_id: uuid.UUID) -> None:
         async with self.uow:
-            if await self.uow.group.is_member(user_id, group_id) is None:
+            if not await self.uow.group.is_member(user_id, group_id):
                 raise GroupMemberNotFound(user_id, group_id)
             await self.uow.group.remove_member(user_id, group_id)
             await self.uow.commit()
 
             logger.info(
-                "User leave from group user_id=%s",
+                "User left group | user_id=%s | group_id=%s",
                 user_id,
                 group_id,
             )

@@ -3,13 +3,13 @@ import uuid
 from fastapi import APIRouter, status
 
 from app.api.deps import UserServiceDep, CurrentUserDep
-from app.db.schemas import UserPublic, UserRegister, UserUpdate, UserRead
+from app.db.schemas import UserPublic, UserRead, UserRegister, UserRegistered, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
-async def register_user(data: UserRegister, service: UserServiceDep) -> UserPublic:
+async def register_user(data: UserRegister, service: UserServiceDep) -> UserRegistered:
     return await service.register(data)
 
 

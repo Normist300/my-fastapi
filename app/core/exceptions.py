@@ -88,7 +88,7 @@ class GroupAccessDenied(PermissionDeniedError):
 
 class GroupAlreadyExists(AlreadyExistsError):
     def __init__(self, name: str) -> None:
-        super().__init__(f"Group with email={name} already exists")
+        super().__init__(f"Group with name={name} already exists")
 
 
 class GroupNotFound(NotFoundError): 

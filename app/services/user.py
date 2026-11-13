@@ -2,7 +2,7 @@ import uuid
 import logging
 
 from app.db.models import User
-from app.db.schemas import UserPublic, UserRegister, UserUpdate
+from app.db.schemas import UserPublic, UserRegister, UserRegistered, UserUpdate
 from app.core.security import hash_password
 from app.core.uow import AbstractUnitOfWork
 from app.core.exceptions import UserAlreadyExists, UserNotFound
@@ -19,7 +19,7 @@ class UserService:
             raise UserNotFound(id)
         return user
 
-    async def register(self, data: UserRegister) -> UserPublic:
+    async def register(self, data: UserRegister) -> UserRegistered:
         async with self.uow:  # Начало блока транзакции
             if await self.uow.users.get_by_email(data.email) is not None:
                 raise UserAlreadyExists(data.email)
@@ -37,7 +37,7 @@ class UserService:
                 user.id,
             )
 
-            return UserPublic.model_validate(user)
+            return UserRegistered.model_validate(user)
 
     async def get(self, id: uuid.UUID) -> UserPublic:
         async with self.uow:
