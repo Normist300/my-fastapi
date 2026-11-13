@@ -20,10 +20,14 @@ class GroupService:
     def __init__(self, uow: AbstractUnitOfWork) -> None:
         self.uow = uow
 
-    async def _get_group_and_ensure_owner(self, user_id: uuid.UUID, group_id: uuid.UUID) -> Group:
+    async def _get_group_or_raise(self, group_id: uuid.UUID) -> Group:
         group = await self.uow.group.get_one(group_id)
         if group is None:
             raise GroupNotFound(group_id)
+        return group
+
+    async def _get_group_and_ensure_owner(self, user_id: uuid.UUID, group_id: uuid.UUID) -> Group:
+        group = await self._get_group_or_raise(group_id)
         if group.owner_id != user_id:
             raise GroupAccessDenied(group_id, user_id)
 
@@ -47,10 +51,31 @@ class GroupService:
 
     async def get_group(self, group_id: uuid.UUID) -> GroupRead:
         async with self.uow:
-            group = await self.uow.group.get_one(group_id)
-            if group is None:
-                raise GroupNotFound(group_id)
+            group = await self._get_group_or_raise(group_id)
             return GroupRead.model_validate(group)
+
+    async def list_user_groups(
+        self, user_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[GroupRead]:
+        async with self.uow:
+            groups = await self.uow.group.list_for_user(
+                user_id, limit=limit, offset=offset
+            )
+            return [GroupRead.model_validate(group) for group in groups]
+
+    async def list_group_members(
+        self, group_id: uuid.UUID, user_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[GroupMemberRead]:
+        async with self.uow:
+            group = await self._get_group_or_raise(group_id)
+            if group.owner_id != user_id and not await self.uow.group.is_member(
+                user_id, group_id
+            ):
+                raise GroupAccessDenied(group_id, user_id)
+            members = await self.uow.group.list_members(
+                group_id, limit=limit, offset=offset
+            )
+            return [GroupMemberRead.model_validate(member) for member in members]
 
     async def update_group(self, owner_id: uuid.UUID, group_id: uuid.UUID, data: GroupUpdate) -> GroupRead:
         async with self.uow:

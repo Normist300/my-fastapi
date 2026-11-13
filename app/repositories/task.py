@@ -30,6 +30,11 @@ class AbstractTaskRepository(AbstractRepository[Task]):
     async def count_personal_by_author(self, user_id: uuid.UUID) -> int: ...
 
     @abstractmethod
+    async def list_by_group(
+        self, group_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[Task]: ...
+
+    @abstractmethod
     async def delete_all_except_groups_tasks(self, user_id: uuid.UUID) -> None: ...
 
 
@@ -69,6 +74,19 @@ class SQLAlchemyTaskRepository(SQLAlchemyRepository[Task], AbstractTaskRepositor
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_by_group(
+        self, group_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[Task]:
+        stmt = (
+            select(Task)
+            .where(Task.group_id == group_id)
+            .order_by(Task.created_at.desc(), Task.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await self.session.scalars(stmt)
+        return list(result.all())
 
     async def count_personal_by_author(self, user_id: uuid.UUID) -> int:
         stmt = (

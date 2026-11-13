@@ -94,6 +94,16 @@ class TaskService:
 
             return [TaskRead.model_validate(task) for task in tasks]
 
+    async def list_group_tasks(
+        self, group_id: uuid.UUID, user_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[TaskRead]:
+        async with self.uow:
+            await self._ensure_group_access(group_id, user_id)
+            tasks = await self.uow.tasks.list_by_group(
+                group_id, limit=limit, offset=offset
+            )
+            return [TaskRead.model_validate(task) for task in tasks]
+
     async def update(
         self, task_id: uuid.UUID, user_id: uuid.UUID, data: TaskUpdate
     ) -> TaskRead:

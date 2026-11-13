@@ -1,9 +1,17 @@
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Query, status
 
-from app.api.deps import UserServiceDep, CurrentUserDep
-from app.db.schemas import UserPublic, UserRead, UserRegister, UserRegistered, UserUpdate
+from app.api.deps import CurrentUserDep, GroupServiceDep, UserServiceDep
+from app.db.schemas import (
+    GroupRead,
+    UserPublic,
+    UserRead,
+    UserRegister,
+    UserRegistered,
+    UserUpdate,
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -16,6 +24,16 @@ async def register_user(data: UserRegister, service: UserServiceDep) -> UserRegi
 @router.get("/me")
 async def read_me(user: CurrentUserDep) -> UserRead:
     return user
+
+
+@router.get("/me/groups")
+async def list_my_groups(
+    user: CurrentUserDep,
+    service: GroupServiceDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[GroupRead]:
+    return await service.list_user_groups(user.id, limit=limit, offset=offset)
 
 
 @router.get("/{user_id}")

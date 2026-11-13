@@ -1,14 +1,21 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import CurrentUserDep, GroupServiceDep, get_current_user
+from app.api.deps import (
+    CurrentUserDep,
+    GroupServiceDep,
+    TaskServiceDep,
+    get_current_user,
+)
 from app.db.schemas import (
     GroupCreate,
     GroupMemberCreate,
     GroupMemberRead,
     GroupRead,
     GroupUpdate,
+    TaskRead,
 )
 
 router = APIRouter(prefix="/groups", tags=["groups"])
@@ -38,6 +45,28 @@ async def delete_group(
     group_id: UUID, user: CurrentUserDep, service: GroupServiceDep
 ) -> None:
     await service.delete_group(user.id, group_id)
+
+
+@router.get("/{group_id}/tasks")
+async def list_group_tasks(
+    group_id: UUID,
+    user: CurrentUserDep,
+    service: TaskServiceDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[TaskRead]:
+    return await service.list_group_tasks(group_id, user.id, limit=limit, offset=offset)
+
+
+@router.get("/{group_id}/members")
+async def list_group_members(
+    group_id: UUID,
+    user: CurrentUserDep,
+    service: GroupServiceDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[GroupMemberRead]:
+    return await service.list_group_members(group_id, user.id, limit=limit, offset=offset)
 
 
 @router.post("/{group_id}/members", status_code=status.HTTP_201_CREATED)

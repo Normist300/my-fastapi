@@ -1,13 +1,11 @@
-from abc import abstractmethod
 import uuid
-import logging
+from abc import abstractmethod
 
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import exists, or_, select
 
-from app.db.models import Task, User, Group, GroupMember
-from app.repositories.base import SQLAlchemyRepository, AbstractRepository
+from app.db.models import Group, GroupMember
+from app.repositories.base import AbstractRepository, SQLAlchemyRepository
 
-logger = logging.getLogger(__name__)
 
 class AbstractGroupRepository(AbstractRepository[Group]):
     @abstractmethod
@@ -18,6 +16,16 @@ class AbstractGroupRepository(AbstractRepository[Group]):
 
     @abstractmethod
     async def get_by_name(self, name: str) -> Group | None: ...
+
+    @abstractmethod
+    async def list_for_user(
+        self, user_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[Group]: ...
+
+    @abstractmethod
+    async def list_members(
+        self, group_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[GroupMember]: ...
 
     @abstractmethod
     async def remove_member(self, user_id: uuid.UUID, group_id: uuid.UUID) -> None: ...
@@ -46,6 +54,35 @@ class SQLAlchemyGroupRepository(SQLAlchemyRepository[Group], AbstractGroupReposi
         stmt = select(Group).where(Group.name == name)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def list_for_user(
+        self, user_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[Group]:
+        membership_exists = exists().where(
+            GroupMember.group_id == Group.id, GroupMember.user_id == user_id
+        )
+        stmt = (
+            select(Group)
+            .where(or_(Group.owner_id == user_id, membership_exists))
+            .order_by(Group.created_at.desc(), Group.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await self.session.scalars(stmt)
+        return list(result.all())
+
+    async def list_members(
+        self, group_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[GroupMember]:
+        stmt = (
+            select(GroupMember)
+            .where(GroupMember.group_id == group_id)
+            .order_by(GroupMember.created_at.desc(), GroupMember.user_id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await self.session.scalars(stmt)
+        return list(result.all())
 
     async def remove_member(self, user_id: uuid.UUID, group_id: uuid.UUID) -> None:
         membership = await self.session.get(
