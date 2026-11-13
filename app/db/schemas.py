@@ -109,10 +109,12 @@ class TaskRead(TaskBase, IDMixin, TimestampMixin, ORMReadMixin): ...
 #region Group
 class GroupBase(BaseModel):
     name: str = Field(min_length=1, max_length=255)
+    owner_id: uuid.UUID
 
-class GroupCreate(GroupBase): ...
+class GroupCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
 
-class GroupUpdate(GroupBase):
+class GroupUpdate(BaseModel):
     name: str = Field(default="DEFAULT_VALUE", min_length=1, max_length=255)
 
 class GroupRead(GroupBase, IDMixin, TimestampMixin, ORMReadMixin): ...
