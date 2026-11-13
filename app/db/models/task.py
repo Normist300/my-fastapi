@@ -1,12 +1,13 @@
 import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import Enum, ForeignKey
+from sqlalchemy import DateTime, Enum, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.models.base import Base, IDMixin, TimestampMixin
 from app.db.enums import TaskStatus
+from app.db.models.base import Base, IDMixin, TimestampMixin
 
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from app.db.models.group import Group
     from app.db.models.user import User
@@ -22,6 +23,7 @@ class Task(Base, IDMixin, TimestampMixin):
 
     title: Mapped[str]
     description: Mapped[str | None] = mapped_column(default=None)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[TaskStatus] = mapped_column(
         Enum(
             TaskStatus,

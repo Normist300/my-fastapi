@@ -1,11 +1,20 @@
-from typing import Literal
+import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+)
 
 from app.db.enums import TaskStatus
-from app.db.models.task import Task
 
 
 # region Mixins
@@ -78,16 +87,44 @@ class UserReadWithOwnTasks(UserRead):
 
 
 # region Task
+def validate_due_at_format(value: object) -> object:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
+        r"(?:\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})",
+        value,
+    ):
+        return value
+    raise ValueError("due_at must be an RFC 3339 datetime with a UTC offset")
+
+
+def normalize_due_at(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError as exc:
+        raise ValueError("due_at is outside the supported UTC datetime range") from exc
+
+
+TaskDueAt = Annotated[
+    AwareDatetime,
+    BeforeValidator(validate_due_at_format),
+    AfterValidator(normalize_due_at),
+]
+
+
 class TaskBase(GroupsIdsMixin):
     title: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=255)
     status: TaskStatus = TaskStatus.TODO
+    due_at: TaskDueAt | None = None
 
 
 class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=255)
     status: TaskStatus = TaskStatus.TODO
+    due_at: TaskDueAt | None = None
     group_id: uuid.UUID | None = None
     assignee_id: uuid.UUID | None = None
 
@@ -98,6 +135,7 @@ class TaskUpdate(BaseModel):
     # title: str | MISSING = Field(default=MISSING, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=255)
     status: TaskStatus = TaskStatus.TODO
+    due_at: TaskDueAt | None = None
     assignee_id: uuid.UUID | None = None
 
 

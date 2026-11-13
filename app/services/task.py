@@ -1,16 +1,17 @@
 import logging
 import uuid
 
-from app.db.models import Task
-from app.db.schemas import TaskCreate, TaskRead, TaskUpdate
-from app.core.uow import AbstractUnitOfWork
 from app.core.exceptions import (
+    GroupAccessDenied,
+    GroupNotFound,
     TaskAccessDenied,
     TaskNotFound,
     UserNotFound,
-    GroupAccessDenied,
-    GroupNotFound,
 )
+from app.core.uow import AbstractUnitOfWork
+from app.db.models import Task
+from app.db.models.base import get_datetime_utc
+from app.db.schemas import TaskCreate, TaskRead, TaskUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,15 @@ class TaskService:
             await self._ensure_group_access(group_id, user_id)
             tasks = await self.uow.tasks.list_by_group(
                 group_id, limit=limit, offset=offset
+            )
+            return [TaskRead.model_validate(task) for task in tasks]
+
+    async def list_overdue(
+        self, user_id: uuid.UUID, *, limit: int, offset: int
+    ) -> list[TaskRead]:
+        async with self.uow:
+            tasks = await self.uow.tasks.list_overdue(
+                user_id, now=get_datetime_utc(), limit=limit, offset=offset
             )
             return [TaskRead.model_validate(task) for task in tasks]
 

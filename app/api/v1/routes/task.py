@@ -26,6 +26,16 @@ async def list_tasks_created_by_user(
     return await service.get_all_task_created_by_user(user.id, limit=limit, offset=offset)
 
 
+@router.get("/overdue")
+async def list_overdue_tasks(
+    user: CurrentUserDep,
+    service: TaskServiceDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[TaskRead]:
+    return await service.list_overdue(user.id, limit=limit, offset=offset)
+
+
 @router.get("/{task_id}")
 async def read_task(
     task_id: UUID, user: CurrentUserDep, service: TaskServiceDep

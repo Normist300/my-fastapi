@@ -35,6 +35,7 @@ async def test_item_created_can_be_read_back(
     body = response.json()
     assert body["title"] == TITLE
     assert body["description"] == DESCRIPTION
+    assert body["due_at"] is None
 
 
 @pytest.mark.parametrize(
