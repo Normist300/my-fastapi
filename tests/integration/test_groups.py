@@ -1,0 +1,191 @@
+from uuid import uuid4
+
+import pytest
+from httpx import AsyncClient
+
+from tests.helpers import MakeUser
+
+
+async def test_membership_grants_and_leaving_revokes_group_task_access(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    owner = await make_user("owner@example.com")
+    member = await make_user("member@example.com")
+    profile = await client.get("/users/me", headers=member)
+    assert profile.status_code == 200
+    member_id = profile.json()["id"]
+
+    created = await client.post("/groups/", headers=owner, json={"name": "Team"})
+    assert created.status_code == 201, created.text
+    group_path = f"/groups/{created.json()['id']}"
+    task = await client.post(
+        "/tasks/",
+        headers=owner,
+        json={"title": "Group task", "group_id": created.json()["id"]},
+    )
+    assert task.status_code == 201, task.text
+    task_path = f"/tasks/{task.json()['id']}"
+    members_path = f"{group_path}/members"
+    tasks_path = f"{group_path}/tasks"
+
+    card = await client.get(group_path, headers=member)
+    assert card.status_code == 200
+    assert card.json()["name"] == "Team"
+    assert (await client.get(task_path, headers=member)).status_code == 403
+    assert (await client.get(members_path, headers=member)).status_code == 403
+    assert (await client.get(tasks_path, headers=member)).status_code == 403
+    added = await client.post(members_path, headers=owner, json={"user_id": member_id})
+    assert added.status_code == 201, added.text
+    assert added.json()["user_id"] == member_id
+    assert (await client.get(task_path, headers=member)).status_code == 200
+    members = await client.get(members_path, headers=member)
+    assert members.status_code == 200
+    assert [entry["user_id"] for entry in members.json()] == [member_id]
+    tasks = await client.get(tasks_path, headers=member)
+    assert tasks.status_code == 200
+    assert [entry["id"] for entry in tasks.json()] == [task.json()["id"]]
+
+    left = await client.delete(f"{group_path}/members/me", headers=member)
+    assert left.status_code == 204, left.text
+    assert (await client.get(task_path, headers=member)).status_code == 403
+    assert (await client.get(members_path, headers=member)).status_code == 403
+    assert (await client.get(tasks_path, headers=member)).status_code == 403
+
+
+async def test_bulk_task_deletion_keeps_group_tasks(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    owner = await make_user("owner@example.com")
+    group = await client.post("/groups/", headers=owner, json={"name": "Team"})
+    assert group.status_code == 201, group.text
+    group_task = await client.post(
+        "/tasks/",
+        headers=owner,
+        json={"title": "Group task", "group_id": group.json()["id"]},
+    )
+    assert group_task.status_code == 201, group_task.text
+    personal = await client.post("/tasks/", headers=owner, json={"title": "Personal"})
+    assert personal.status_code == 201, personal.text
+
+    deleted = await client.delete("/tasks/", headers=owner)
+    assert deleted.status_code == 204, deleted.text
+    personal_path = f"/tasks/{personal.json()['id']}"
+    group_task_path = f"/tasks/{group_task.json()['id']}"
+    assert (await client.get(personal_path, headers=owner)).status_code == 404
+    assert (await client.get(group_task_path, headers=owner)).status_code == 200
+
+
+async def test_my_groups_includes_owned_and_joined_groups_only(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    user = await make_user("user@example.com")
+    other = await make_user("other@example.com")
+    profile = await client.get("/users/me", headers=user)
+    assert profile.status_code == 200
+    user_id = profile.json()["id"]
+
+    owned = await client.post("/groups/", headers=user, json={"name": "Owned"})
+    joined = await client.post("/groups/", headers=other, json={"name": "Joined"})
+    unrelated = await client.post("/groups/", headers=other, json={"name": "Unrelated"})
+    for response in (owned, joined, unrelated):
+        assert response.status_code == 201, response.text
+    joined_id = joined.json()["id"]
+    added = await client.post(
+        f"/groups/{joined_id}/members", headers=other, json={"user_id": user_id}
+    )
+    assert added.status_code == 201, added.text
+
+    response = await client.get("/users/me/groups", headers=user)
+    assert response.status_code == 200
+    group_ids = [group["id"] for group in response.json()]
+    assert sorted(group_ids) == sorted([owned.json()["id"], joined_id])
+
+    second_page = await client.get("/users/me/groups?limit=1&offset=1", headers=user)
+    assert second_page.status_code == 200
+    assert [group["id"] for group in second_page.json()] == group_ids[1:2]
+
+
+async def test_group_members_list_filters_by_group_and_paginates(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    owner = await make_user("owner@example.com")
+    groups = []
+    for name in ("Team", "Other"):
+        response = await client.post("/groups/", headers=owner, json={"name": name})
+        assert response.status_code == 201, response.text
+        groups.append(response.json()["id"])
+    group_id, other_group_id = groups
+
+    member_ids = []
+    for email, target in (
+        ("first@example.com", group_id),
+        ("second@example.com", group_id),
+        ("other@example.com", other_group_id),
+    ):
+        headers = await make_user(email)
+        profile = await client.get("/users/me", headers=headers)
+        assert profile.status_code == 200, profile.text
+        member_id = profile.json()["id"]
+        added = await client.post(
+            f"/groups/{target}/members", headers=owner, json={"user_id": member_id}
+        )
+        assert added.status_code == 201, added.text
+        member_ids.append(member_id)
+
+    path = f"/groups/{group_id}/members"
+    response = await client.get(path, headers=owner)
+    assert response.status_code == 200, response.text
+    returned_ids = [member["user_id"] for member in response.json()]
+    assert sorted(returned_ids) == sorted(member_ids[:2])
+
+    second_page = await client.get(
+        path, headers=owner, params={"limit": 1, "offset": 1}
+    )
+    assert second_page.status_code == 200, second_page.text
+    assert [member["user_id"] for member in second_page.json()] == returned_ids[1:2]
+
+
+async def test_group_tasks_list_excludes_other_group_and_personal_tasks(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    owner = await make_user("owner@example.com")
+    groups = []
+    for name in ("Team", "Other"):
+        response = await client.post("/groups/", headers=owner, json={"name": name})
+        assert response.status_code == 201, response.text
+        groups.append(response.json()["id"])
+    group_id, other_group_id = groups
+
+    task_ids = []
+    for title, target in (
+        ("First", group_id),
+        ("Second", group_id),
+        ("Other group", other_group_id),
+        ("Personal", None),
+    ):
+        created = await client.post(
+            "/tasks/", headers=owner, json={"title": title, "group_id": target}
+        )
+        assert created.status_code == 201, created.text
+        task_ids.append(created.json()["id"])
+
+    path = f"/groups/{group_id}/tasks"
+    response = await client.get(path, headers=owner)
+    assert response.status_code == 200, response.text
+    returned_ids = [task["id"] for task in response.json()]
+    assert sorted(returned_ids) == sorted(task_ids[:2])
+
+    second_page = await client.get(
+        path, headers=owner, params={"limit": 1, "offset": 1}
+    )
+    assert second_page.status_code == 200, second_page.text
+    assert [task["id"] for task in second_page.json()] == returned_ids[1:2]
+
+
+@pytest.mark.parametrize("resource", ["members", "tasks"])
+async def test_list_for_unknown_group_returns_404(
+    client: AsyncClient, make_user: MakeUser, resource: str
+) -> None:
+    headers = await make_user("user@example.com")
+    response = await client.get(f"/groups/{uuid4()}/{resource}", headers=headers)
+    assert response.status_code == 404, response.text

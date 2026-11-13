@@ -17,7 +17,7 @@ async def create_item(
         title: str = TITLE,
         description: str = DESCRIPTION) -> str:
     response = await client.post(
-        "/items/", headers=headers, json={"title": title, "description": description}
+        "/tasks/", headers=headers, json={"title": title, "description": description}
     )
     assert response.status_code == 201, response.text
     return response.json()["id"]
@@ -29,7 +29,7 @@ async def test_item_created_can_be_read_back(
     headers = await make_user("test@examle.com")
     item_id = await create_item(client, headers)
 
-    response = await client.get(f"/items/{item_id}", headers=headers)
+    response = await client.get(f"/tasks/{item_id}", headers=headers)
 
     assert response.status_code == 200
     body = response.json()
@@ -56,11 +56,11 @@ async def test_item_of_other_user_is_forbidden_and_stays_unchanged(
     item_id = await create_item(client, owner_headers)
 
     response = await client.request(
-        method, f"/items/{item_id}", headers=other_headers, json=json
+        method, f"/tasks/{item_id}", headers=other_headers, json=json
     )
 
     assert response.status_code == 403
-    owner_view = await client.get(f"/items/{item_id}", headers=owner_headers)
+    owner_view = await client.get(f"/tasks/{item_id}", headers=owner_headers)
     assert owner_view.status_code == 200
     assert owner_view.json()["title"] == TITLE
 
@@ -77,7 +77,7 @@ async def test_all_users_item_is_gotten_without_others_users_item(
     id_item_2 = await create_item(client, headers, "item_2", "desc_2")
     id_item_other = await create_item(client, headers_other, "item_other", "desc_other")
 
-    response = await client.get("/items/", headers=headers)
+    response = await client.get("/tasks/", headers=headers)
 
     assert response.status_code == 200
     body: list = response.json()
@@ -95,10 +95,10 @@ async def test_item_patch_persists_new_values(
     item_id = await create_item(client, headers)
     json_patch = {"title": "new_title", "description": "new_description"}
 
-    response = await client.patch(f"/items/{item_id}", headers=headers, json=json_patch)
+    response = await client.patch(f"/tasks/{item_id}", headers=headers, json=json_patch)
 
     assert response.status_code == 200
-    body = (await client.get(f"/items/{item_id}", headers=headers)).json()
+    body = (await client.get(f"/tasks/{item_id}", headers=headers)).json()
     assert body["title"] == json_patch["title"]
     assert body["description"] == json_patch["description"]
 
@@ -110,11 +110,11 @@ async def test_item_patch_keeps_unsent_fields(
     item_id = await create_item(client, headers)
 
     response = await client.patch(
-        f"/items/{item_id}", headers=headers, json={"title": "new_title"}
+        f"/tasks/{item_id}", headers=headers, json={"title": "new_title"}
     )
 
     assert response.status_code == 200
-    body = (await client.get(f"/items/{item_id}", headers=headers)).json()
+    body = (await client.get(f"/tasks/{item_id}", headers=headers)).json()
     assert body["title"] == "new_title"
     assert body["description"] == DESCRIPTION
 
@@ -126,11 +126,11 @@ async def test_item_patch_null_description_clears_it(
     item_id = await create_item(client, headers)
 
     response = await client.patch(
-        f"/items/{item_id}", headers=headers, json={"description": None}
+        f"/tasks/{item_id}", headers=headers, json={"description": None}
     )
 
     assert response.status_code == 200
-    body = (await client.get(f"/items/{item_id}", headers=headers)).json()
+    body = (await client.get(f"/tasks/{item_id}", headers=headers)).json()
     assert body["description"] is None
     assert body["title"] == TITLE
 
@@ -142,11 +142,11 @@ async def test_item_patch_null_title_is_rejected(
     item_id = await create_item(client, headers)
 
     response = await client.patch(
-        f"/items/{item_id}", headers=headers, json={"title": None}
+        f"/tasks/{item_id}", headers=headers, json={"title": None}
     )
 
     assert response.status_code == 422
-    body = (await client.get(f"/items/{item_id}", headers=headers)).json()
+    body = (await client.get(f"/tasks/{item_id}", headers=headers)).json()
     assert body["title"] == TITLE
 
 
@@ -156,10 +156,10 @@ async def test_item_deleted_is_not_found(
     headers = await make_user("test@examle.com")
     item_id = await create_item(client, headers)
 
-    deleted = await client.delete(f"/items/{item_id}", headers=headers)
+    deleted = await client.delete(f"/tasks/{item_id}", headers=headers)
     assert deleted.status_code == 204
 
-    response = await client.get(f"/items/{item_id}", headers=headers)
+    response = await client.get(f"/tasks/{item_id}", headers=headers)
 
     assert response.status_code == 404
 
@@ -169,7 +169,7 @@ async def test_item_unknown_id_is_not_found(
 ) -> None:
     headers = await make_user("test@examle.com")
 
-    response = await client.get(f"/items/{uuid.uuid4()}", headers=headers)
+    response = await client.get(f"/tasks/{uuid.uuid4()}", headers=headers)
 
     assert response.status_code == 404
 
