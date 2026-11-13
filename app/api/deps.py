@@ -7,6 +7,7 @@ from app.core.config import get_settings
 from app.db.db import async_session_factory
 from app.db.schemas import UserRead
 from app.core.uow import AbstractUnitOfWork, SQLAlchemyUnitOfWork
+from app.services.group import GroupService
 from app.services.task import TaskService
 from app.services.user import UserService
 from app.services.auth import AuthService
@@ -23,8 +24,12 @@ def get_user_service(uow: UoWDep) -> UserService:
     return UserService(uow)
 
 
-def get_item_service(uow: UoWDep) -> TaskService:
+def get_task_service(uow: UoWDep) -> TaskService:
     return TaskService(uow)
+
+
+def get_group_service(uow: UoWDep) -> GroupService:
+    return GroupService(uow)
 
 
 def get_auth_service(uow: UoWDep) -> AuthService:
@@ -32,7 +37,8 @@ def get_auth_service(uow: UoWDep) -> AuthService:
 
 
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
-ItemServiceDep = Annotated[TaskService, Depends(get_item_service)]
+TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
+GroupServiceDep = Annotated[GroupService, Depends(get_group_service)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
 

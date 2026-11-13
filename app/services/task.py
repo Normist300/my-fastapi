@@ -126,7 +126,7 @@ class TaskService:
                 user_id,
             )
 
-    async def delete_all(self, user_id: uuid.UUID) -> None:
+    async def delete_all_except_groups_tasks(self, user_id: uuid.UUID) -> None:
         async with self.uow:
             if await self.uow.tasks.count_personal_by_author(user_id) == 0:
                 raise TaskNotFound()
