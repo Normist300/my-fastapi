@@ -14,6 +14,7 @@ from tests.helpers import PASSWORD, MakeUser
 
 
 async def test_registration_returns_submitted_data(client: AsyncClient) -> None:
+    """Регистрация возвращает email и имя без пароля."""
     email = "test@examle.com"
     json_post = {"email": email, "password": PASSWORD, "full_name": "Test"}
     response = await client.post(
@@ -29,6 +30,7 @@ async def test_registration_returns_submitted_data(client: AsyncClient) -> None:
 
 
 async def test_registration_ignores_superuser_flag(client: AsyncClient) -> None:
+    """Передача is_superuser при регистрации оставляет аккаунт обычным."""
     email = "test@examle.com"
     json_post = {"email": email, "password": PASSWORD, "full_name": "Test",
                  "is_superuser": True}
@@ -44,6 +46,7 @@ async def test_registration_ignores_superuser_flag(client: AsyncClient) -> None:
 
 
 async def test_cannot_register_exist_user(client: AsyncClient, make_user: MakeUser) -> None:
+    """Повторная регистрация с тем же email возвращает 409."""
     email_existed_user = "test@example.com"
     await make_user(email_existed_user)
 
@@ -55,6 +58,7 @@ async def test_cannot_register_exist_user(client: AsyncClient, make_user: MakeUs
 
 
 async def test_user_try_get_admin_access_is_ignore(client: AsyncClient, make_user: MakeUser) -> None:
+    """PATCH профиля сохраняет is_superuser при изменении имени."""
     email_user = "test@example.com"
     headers = await make_user(email_user)
 
@@ -71,7 +75,8 @@ async def test_concurrent_registration_returns_201_and_409(
         engine: AsyncEngine,
         monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """
+    """Две параллельные регистрации одного email дают 201 и 409.
+
     Делаем два одинаковых запроса, но в разных ПОДКЛЮЧЕНИЯХ
     В фикстурах UoW делается в одном подключении. Поэтому переопределяем
     """

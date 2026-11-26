@@ -20,6 +20,7 @@ def fix_task_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_overdue_tasks_filter_by_deadline_status_and_owner_before_pagination(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
+    """Список просроченных фильтруется по сроку, статусу и владельцу до пагинации."""
     unauthorized = await client.get(OVERDUE_PATH)
     assert unauthorized.status_code == 401, unauthorized.text
 
@@ -51,16 +52,18 @@ async def test_overdue_tasks_filter_by_deadline_status_and_owner_before_paginati
         task_ids["Before"],
     ]
 
-    second_page = await client.get(
-        OVERDUE_PATH, headers=owner, params={"limit": 1, "offset": 1}
-    )
-    assert second_page.status_code == 200, second_page.text
-    assert [task["id"] for task in second_page.json()] == [task_ids["Before"]]
+    for offset, title in enumerate(("Earlier", "Before")):
+        page = await client.get(
+            OVERDUE_PATH, headers=owner, params={"limit": 1, "offset": offset}
+        )
+        assert page.status_code == 200, page.text
+        assert [task["id"] for task in page.json()] == [task_ids[title]]
 
 
 async def test_patch_deadline_preserves_moves_and_clears_it(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
+    """PATCH может сохранить, перенести или очистить срок задачи."""
     headers = await make_user("owner@example.com")
     created = await client.post(
         "/tasks/",
@@ -99,6 +102,7 @@ async def test_patch_deadline_preserves_moves_and_clears_it(
 async def test_overdue_group_tasks_require_assignment_and_current_group_access(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
+    """Просроченная задача группы видна исполнителю при доступе к группе."""
     owner = await make_user("owner@example.com")
     member = await make_user("member@example.com")
     outsider = await make_user("outsider@example.com")

@@ -10,6 +10,7 @@ from app.core.security import ALGORITHM
 def make_token(
     *,
     user_id: uuid.UUID | None = None,
+    session_id: uuid.UUID | None = None,
     drop: frozenset[str] = frozenset(),
     key: str | None = None,
     **claims: object,
@@ -18,8 +19,11 @@ def make_token(
     now = datetime.now(UTC)
     if user_id is None:
         user_id = uuid.uuid4()
-    payload = {
+    if session_id is None:
+        session_id = uuid.uuid4()
+    payload: dict[str, object] = {
         "sub": str(user_id),
+        "sid": str(session_id),
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
     }

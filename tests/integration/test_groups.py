@@ -6,9 +6,36 @@ from httpx import AsyncClient
 from tests.helpers import MakeUser
 
 
+@pytest.mark.parametrize("is_member", [False, True], ids=["outsider", "member"])
+async def test_non_owner_cannot_update_group_and_name_stays_unchanged(
+    client: AsyncClient, make_user: MakeUser, is_member: bool
+) -> None:
+    """Попытка переименования без прав владельца даёт 403 и сохраняет имя."""
+    owner = await make_user("owner@example.com")
+    non_owner = await make_user("non-owner@example.com")
+    group = await client.post("/groups/", headers=owner, json={"name": "Team"})
+    assert group.status_code == 201, group.text
+    path = f"/groups/{group.json()['id']}"
+    if is_member:
+        profile = await client.get("/users/me", headers=non_owner)
+        assert profile.status_code == 200, profile.text
+        added = await client.post(
+            f"{path}/members", headers=owner, json={"user_id": profile.json()["id"]}
+        )
+        assert added.status_code == 201, added.text
+
+    denied = await client.patch(path, headers=non_owner, json={"name": "Changed"})
+
+    assert denied.status_code == 403, denied.text
+    persisted = await client.get(path, headers=owner)
+    assert persisted.status_code == 200, persisted.text
+    assert persisted.json()["name"] == "Team"
+
+
 async def test_membership_grants_and_leaving_revokes_group_task_access(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
+    """Членство открывает доступ к участникам и задачам, а выход закрывает его."""
     owner = await make_user("owner@example.com")
     member = await make_user("member@example.com")
     profile = await client.get("/users/me", headers=member)
@@ -55,6 +82,7 @@ async def test_membership_grants_and_leaving_revokes_group_task_access(
 async def test_bulk_task_deletion_keeps_group_tasks(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
+    """Массовое удаление личных задач сохраняет задачи группы."""
     owner = await make_user("owner@example.com")
     group = await client.post("/groups/", headers=owner, json={"name": "Team"})
     assert group.status_code == 201, group.text
@@ -78,6 +106,7 @@ async def test_bulk_task_deletion_keeps_group_tasks(
 async def test_my_groups_includes_owned_and_joined_groups_only(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
+    """В списке только группы, которыми пользователь владеет или в которых состоит."""
     user = await make_user("user@example.com")
     other = await make_user("other@example.com")
     profile = await client.get("/users/me", headers=user)
@@ -100,14 +129,18 @@ async def test_my_groups_includes_owned_and_joined_groups_only(
     group_ids = [group["id"] for group in response.json()]
     assert sorted(group_ids) == sorted([owned.json()["id"], joined_id])
 
-    second_page = await client.get("/users/me/groups?limit=1&offset=1", headers=user)
-    assert second_page.status_code == 200
-    assert [group["id"] for group in second_page.json()] == group_ids[1:2]
+    for offset, group_id in enumerate(group_ids):
+        page = await client.get(
+            "/users/me/groups", headers=user, params={"limit": 1, "offset": offset}
+        )
+        assert page.status_code == 200, page.text
+        assert [group["id"] for group in page.json()] == [group_id]
 
 
 async def test_group_members_list_filters_by_group_and_paginates(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
+    """Список участников фильтруется по группе до пагинации."""
     owner = await make_user("owner@example.com")
     groups = []
     for name in ("Team", "Other"):
@@ -138,16 +171,18 @@ async def test_group_members_list_filters_by_group_and_paginates(
     returned_ids = [member["user_id"] for member in response.json()]
     assert sorted(returned_ids) == sorted(member_ids[:2])
 
-    second_page = await client.get(
-        path, headers=owner, params={"limit": 1, "offset": 1}
-    )
-    assert second_page.status_code == 200, second_page.text
-    assert [member["user_id"] for member in second_page.json()] == returned_ids[1:2]
+    for offset, member_id in enumerate(returned_ids):
+        page = await client.get(
+            path, headers=owner, params={"limit": 1, "offset": offset}
+        )
+        assert page.status_code == 200, page.text
+        assert [member["user_id"] for member in page.json()] == [member_id]
 
 
 async def test_group_tasks_list_excludes_other_group_and_personal_tasks(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
+    """На страницах списка задач видны только задачи выбранной группы."""
     owner = await make_user("owner@example.com")
     groups = []
     for name in ("Team", "Other"):
@@ -175,17 +210,19 @@ async def test_group_tasks_list_excludes_other_group_and_personal_tasks(
     returned_ids = [task["id"] for task in response.json()]
     assert sorted(returned_ids) == sorted(task_ids[:2])
 
-    second_page = await client.get(
-        path, headers=owner, params={"limit": 1, "offset": 1}
-    )
-    assert second_page.status_code == 200, second_page.text
-    assert [task["id"] for task in second_page.json()] == returned_ids[1:2]
+    for offset, task_id in enumerate(returned_ids):
+        page = await client.get(
+            path, headers=owner, params={"limit": 1, "offset": offset}
+        )
+        assert page.status_code == 200, page.text
+        assert [task["id"] for task in page.json()] == [task_id]
 
 
 @pytest.mark.parametrize("resource", ["members", "tasks"])
 async def test_list_for_unknown_group_returns_404(
     client: AsyncClient, make_user: MakeUser, resource: str
 ) -> None:
+    """Списки участников и задач несуществующей группы возвращают 404."""
     headers = await make_user("user@example.com")
     response = await client.get(f"/groups/{uuid4()}/{resource}", headers=headers)
     assert response.status_code == 404, response.text
