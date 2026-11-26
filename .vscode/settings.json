@@ -1,5 +1,5 @@
 {
-    "python.terminal.useEnvFile": true,
+    "python.terminal.useEnvFile": false,
     "python.testing.pytestArgs": [
         "tests"
     ],

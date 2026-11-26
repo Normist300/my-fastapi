@@ -4,16 +4,18 @@ from typing import Self
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Task
+from app.repositories.auth import AbstractAuthRepository, SQLAlchemyAuthRepository
 from app.repositories.base import AbstractRepository
-from app.repositories.task import SQLAlchemyTaskRepository, AbstractTaskRepository
-from app.repositories.user import AbstractUserRepository, SQLAlchemyUserRepository
 from app.repositories.group import AbstractGroupRepository, SQLAlchemyGroupRepository
+from app.repositories.task import AbstractTaskRepository, SQLAlchemyTaskRepository
+from app.repositories.user import AbstractUserRepository, SQLAlchemyUserRepository
 
 
 class AbstractUnitOfWork(ABC):
     users: AbstractUserRepository
     tasks: AbstractTaskRepository
     group: AbstractGroupRepository
+    auth: AbstractAuthRepository
 
     async def __aenter__(self) -> Self:
         return self
@@ -41,6 +43,7 @@ class SQLAlchemyUnitOfWork(AbstractUnitOfWork):
         self.users = SQLAlchemyUserRepository(self.session)
         self.tasks = SQLAlchemyTaskRepository(self.session)
         self.group = SQLAlchemyGroupRepository(self.session)
+        self.auth = SQLAlchemyAuthRepository(self.session)
         return self
 
     # __aexit__ оформлять через try, чтобы точно session.close()
