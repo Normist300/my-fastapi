@@ -79,6 +79,70 @@ async def test_membership_grants_and_leaving_revokes_group_task_access(
     assert (await client.get(tasks_path, headers=member)).status_code == 403
 
 
+async def test_created_tasks_list_filters_author_and_group_access_before_pagination(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    """Список задач автора учитывает его текущее членство в группе."""
+    owner = await make_user("owner@example.com")
+    member = await make_user("member@example.com")
+    profile = await client.get("/users/me", headers=member)
+    assert profile.status_code == 200, profile.text
+    member_id = profile.json()["id"]
+
+    group = await client.post("/groups/", headers=owner, json={"name": "Team"})
+    assert group.status_code == 201, group.text
+    group_id = group.json()["id"]
+    members_path = f"/groups/{group_id}/members"
+    added = await client.post(members_path, headers=owner, json={"user_id": member_id})
+    assert added.status_code == 201, added.text
+
+    personal = await client.post("/tasks/", headers=member, json={"title": "Personal"})
+    assert personal.status_code == 201, personal.text
+    own_group_task = await client.post(
+        "/tasks/",
+        headers=member,
+        json={"title": "Own group task", "group_id": group_id},
+    )
+    assert own_group_task.status_code == 201, own_group_task.text
+    assigned_task = await client.post(
+        "/tasks/",
+        headers=owner,
+        json={
+            "title": "Assigned by owner",
+            "group_id": group_id,
+            "assignee_id": member_id,
+        },
+    )
+    assert assigned_task.status_code == 201, assigned_task.text
+    personal_id = personal.json()["id"]
+    own_group_task_id = own_group_task.json()["id"]
+
+    before_leaving = await client.get("/tasks/", headers=member)
+    assert before_leaving.status_code == 200, before_leaving.text
+    assert [task["id"] for task in before_leaving.json()] == [
+        own_group_task_id,
+        personal_id,
+    ]
+
+    second = await client.get(
+        "/tasks/", headers=member, params={"limit": 1, "offset": 1}
+    )
+    assert second.status_code == 200, second.text
+    assert [task["id"] for task in second.json()] == [personal_id]
+
+    owner_tasks = await client.get("/tasks/", headers=owner)
+    assert owner_tasks.status_code == 200, owner_tasks.text
+    assert [task["id"] for task in owner_tasks.json()] == [assigned_task.json()["id"]]
+
+    left = await client.delete(f"{members_path}/me", headers=member)
+    assert left.status_code == 204, left.text
+    first_after_leaving = await client.get(
+        "/tasks/", headers=member, params={"limit": 1}
+    )
+    assert first_after_leaving.status_code == 200, first_after_leaving.text
+    assert [task["id"] for task in first_after_leaving.json()] == [personal_id]
+
+
 async def test_bulk_task_deletion_keeps_group_tasks(
     client: AsyncClient, make_user: MakeUser
 ) -> None:

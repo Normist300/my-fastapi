@@ -81,7 +81,7 @@ class TaskService:
             task = await self._get_and_check_task_access(task_id, user_id)
             return TaskRead.model_validate(task)
 
-    async def get_all_task_created_by_user(
+    async def list_task_created_by_user(
         self,
         user_id: uuid.UUID,
         *,
@@ -89,7 +89,7 @@ class TaskService:
         offset: int,
     ) -> list[TaskRead]:
         async with self.uow:
-            tasks = await self.uow.tasks.get_all_created_by_user(
+            tasks = await self.uow.tasks.list_accessible_created_by_user(
                 user_id, limit=limit, offset=offset
             )
 

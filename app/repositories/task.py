@@ -20,7 +20,7 @@ class AbstractTaskRepository(AbstractRepository[Task]):
     ) -> list[Task]: ...
 
     @abstractmethod
-    async def get_all_created_by_user(
+    async def list_accessible_created_by_user(
         self,
         user_id: uuid.UUID,
         *,
@@ -65,16 +65,27 @@ class SQLAlchemyTaskRepository(SQLAlchemyRepository[Task], AbstractTaskRepositor
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_all_created_by_user(
+    async def list_accessible_created_by_user(
         self,
         user_id: uuid.UUID,
         *,
         limit: int,
         offset: int,
     ) -> list[Task]:
+        membership_exists = exists().where(
+            GroupMember.group_id == Group.id,
+            GroupMember.user_id == user_id,
+        )
+        accessible_group_exists = exists().where(
+            Group.id == Task.group_id,
+            or_(Group.owner_id == user_id, membership_exists),
+        )
         stmt = (
             select(Task)
-            .where(Task.created_by_id == user_id)
+            .where(
+                Task.created_by_id == user_id,
+                or_(Task.group_id.is_(None), accessible_group_exists),
+            )
             .order_by(Task.created_at.desc(), Task.id.desc())
             .limit(limit)
             .offset(offset)
