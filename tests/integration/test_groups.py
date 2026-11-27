@@ -1,9 +1,216 @@
-from uuid import uuid4
+import asyncio
+from collections.abc import AsyncGenerator
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.api.deps import get_uow
+from app.core.uow import SQLAlchemyUnitOfWork
+from app.db.models import Group, GroupMember, User
+from app.main import app
+from app.repositories.group import SQLAlchemyGroupRepository
 from tests.helpers import MakeUser
+
+
+@pytest.fixture
+async def group_race_db(
+    client: AsyncClient, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> AsyncGenerator[tuple[async_sessionmaker[AsyncSession], str]]:
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    email = f"group-race-{uuid4()}@example.com"
+    with monkeypatch.context() as patch:
+        patch.setitem(
+            app.dependency_overrides,
+            get_uow,
+            lambda: SQLAlchemyUnitOfWork(session_factory),
+        )
+        try:
+            yield session_factory, email
+        finally:
+            # The API committed outside the fixture transaction. The owner's
+            # groups, memberships and sessions are deleted by cascade.
+            async with session_factory.begin() as session:
+                await session.execute(delete(User).where(User.email == email))
+
+
+@pytest.mark.parametrize(
+    "methods",
+    [
+        pytest.param(("POST", "POST"), id="create-create"),
+        pytest.param(("PATCH", "PATCH"), id="rename-rename"),
+        pytest.param(("POST", "PATCH"), id="create-rename"),
+    ],
+)
+async def test_concurrent_group_name_writes_return_conflict(
+    client: AsyncClient,
+    make_user: MakeUser,
+    monkeypatch: pytest.MonkeyPatch,
+    group_race_db: tuple[async_sessionmaker[AsyncSession], str],
+    methods: tuple[str, str],
+) -> None:
+    session_factory, email = group_race_db
+    headers = await make_user(email)
+    name = f"Shared {uuid4()}"
+    paths: list[str] = []
+    old_names: dict[str, str] = {}
+    for method in methods:
+        if method == "POST":
+            paths.append("/groups/")
+        else:
+            old_name = f"Before {uuid4()}"
+            group = await client.post(
+                "/groups/", headers=headers, json={"name": old_name}
+            )
+            assert group.status_code == 201, group.text
+            path = f"/groups/{group.json()['id']}"
+            old_names[path] = old_name
+            paths.append(path)
+
+    barrier = asyncio.Barrier(2)
+    original_get_by_name = SQLAlchemyGroupRepository.get_by_name
+
+    async def get_by_name_after_both_checks(
+        self: SQLAlchemyGroupRepository, name_to_find: str
+    ) -> Group | None:
+        group = await original_get_by_name(self, name_to_find)
+        if name_to_find == name:
+            assert group is None
+            await barrier.wait()
+        return group
+
+    monkeypatch.setattr(
+        SQLAlchemyGroupRepository, "get_by_name", get_by_name_after_both_checks
+    )
+    async with asyncio.timeout(15), asyncio.TaskGroup() as requests:
+        pending = [
+            requests.create_task(
+                client.request(method, path, headers=headers, json={"name": name})
+            )
+            for method, path in zip(methods, paths, strict=True)
+        ]
+
+    responses = [request.result() for request in pending]
+    assert [response.status_code for response in responses].count(409) == 1
+    for method, path, response in zip(methods, paths, responses, strict=True):
+        if response.status_code == 409:
+            if method == "PATCH":
+                unchanged = await client.get(path, headers=headers)
+                assert unchanged.status_code == 200, unchanged.text
+                assert unchanged.json()["name"] == old_names[path]
+        else:
+            assert response.status_code == (201 if method == "POST" else 200), (
+                response.text
+            )
+            assert response.json()["name"] == name
+
+    async with session_factory() as session:
+        group_ids = (
+            await session.scalars(select(Group.id).where(Group.name == name))
+        ).all()
+    successful = next(response for response in responses if response.is_success)
+    assert [str(group_id) for group_id in group_ids] == [successful.json()["id"]]
+
+
+async def test_concurrent_group_member_additions_return_conflict(
+    client: AsyncClient,
+    make_user: MakeUser,
+    monkeypatch: pytest.MonkeyPatch,
+    group_race_db: tuple[async_sessionmaker[AsyncSession], str],
+) -> None:
+    session_factory, email = group_race_db
+    headers = await make_user(email)
+    profile = await client.get("/users/me", headers=headers)
+    assert profile.status_code == 200, profile.text
+    owner_id = UUID(profile.json()["id"])
+    created = await client.post(
+        "/groups/", headers=headers, json={"name": f"Team {uuid4()}"}
+    )
+    assert created.status_code == 201, created.text
+    target_group_id = UUID(created.json()["id"])
+
+    barrier = asyncio.Barrier(2)
+    original_is_member = SQLAlchemyGroupRepository.is_member
+
+    async def is_member_after_both_checks(
+        self: SQLAlchemyGroupRepository, user_id: UUID, group_id: UUID
+    ) -> bool:
+        is_member = await original_is_member(self, user_id, group_id)
+        if user_id == owner_id and group_id == target_group_id:
+            assert not is_member
+            await barrier.wait()
+        return is_member
+
+    monkeypatch.setattr(
+        SQLAlchemyGroupRepository, "is_member", is_member_after_both_checks
+    )
+    path = f"/groups/{target_group_id}/members"
+    body = {"user_id": str(owner_id)}
+    async with asyncio.timeout(15), asyncio.TaskGroup() as requests:
+        first = requests.create_task(client.post(path, headers=headers, json=body))
+        second = requests.create_task(client.post(path, headers=headers, json=body))
+
+    assert sorted([first.result().status_code, second.result().status_code]) == [
+        201,
+        409,
+    ]
+    async with session_factory() as session:
+        member_ids = (
+            await session.scalars(
+                select(GroupMember.user_id).where(
+                    GroupMember.group_id == target_group_id
+                )
+            )
+        ).all()
+    assert member_ids == [owner_id]
+
+
+async def test_group_name_conflicts_and_unchanged_name(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    owner = await make_user("owner@example.com")
+    first = await client.post("/groups/", headers=owner, json={"name": "First"})
+    second = await client.post("/groups/", headers=owner, json={"name": "Second"})
+    assert first.status_code == second.status_code == 201
+    path = f"/groups/{second.json()['id']}"
+
+    duplicate = await client.post("/groups/", headers=owner, json={"name": "First"})
+    conflict = await client.patch(path, headers=owner, json={"name": "First"})
+    assert duplicate.status_code == conflict.status_code == 409
+
+    for patch in ({}, {"name": "Second"}):
+        saved = await client.patch(path, headers=owner, json=patch)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["name"] == "Second"
+
+    missing = await client.patch(
+        f"/groups/{uuid4()}", headers=owner, json={"name": "Second"}
+    )
+    assert missing.status_code == 404
+
+
+async def test_group_member_addition_rejects_duplicate_and_unknown_user(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    owner = await make_user("owner@example.com")
+    member = await make_user("member@example.com")
+    profile = await client.get("/users/me", headers=member)
+    assert profile.status_code == 200, profile.text
+    created = await client.post("/groups/", headers=owner, json={"name": "Team"})
+    assert created.status_code == 201, created.text
+    path = f"/groups/{created.json()['id']}/members"
+    body = {"user_id": profile.json()["id"]}
+
+    forbidden = await client.post(path, headers=member, json=body)
+    assert forbidden.status_code == 403
+    missing = await client.post(path, headers=owner, json={"user_id": str(uuid4())})
+    assert missing.status_code == 404
+    added = await client.post(path, headers=owner, json=body)
+    assert added.status_code == 201, added.text
+    duplicate = await client.post(path, headers=owner, json=body)
+    assert duplicate.status_code == 409
 
 
 @pytest.mark.parametrize("is_member", [False, True], ids=["outsider", "member"])

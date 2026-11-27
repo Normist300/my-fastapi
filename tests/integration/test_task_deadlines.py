@@ -148,3 +148,40 @@ async def test_overdue_group_tasks_require_assignment_and_current_group_access(
     response = await client.get(OVERDUE_PATH, headers=member)
     assert response.status_code == 200, response.text
     assert response.json() == []
+
+
+async def test_group_owner_keeps_overdue_tasks_after_leaving_membership(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    owner = await make_user("owner@example.com")
+    profile = await client.get("/users/me", headers=owner)
+    assert profile.status_code == 200, profile.text
+    owner_id = profile.json()["id"]
+    group = await client.post("/groups/", headers=owner, json={"name": "Team"})
+    assert group.status_code == 201, group.text
+    group_id = group.json()["id"]
+    members_path = f"/groups/{group_id}/members"
+    added = await client.post(members_path, headers=owner, json={"user_id": owner_id})
+    assert added.status_code == 201, added.text
+
+    task = await client.post(
+        "/tasks/",
+        headers=owner,
+        json={
+            "title": "Owner's task",
+            "group_id": group_id,
+            "assignee_id": owner_id,
+            "due_at": BEFORE,
+        },
+    )
+    assert task.status_code == 201, task.text
+
+    left = await client.delete(f"{members_path}/me", headers=owner)
+    assert left.status_code == 204, left.text
+    members = await client.get(members_path, headers=owner)
+    assert members.status_code == 200, members.text
+    assert members.json() == []
+
+    overdue = await client.get(OVERDUE_PATH, headers=owner)
+    assert overdue.status_code == 200, overdue.text
+    assert [item["id"] for item in overdue.json()] == [task.json()["id"]]

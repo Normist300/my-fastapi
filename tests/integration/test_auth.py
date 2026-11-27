@@ -260,6 +260,50 @@ async def test_logout_clears_cookie_and_revokes_only_current_session(
     ).status_code == 401
 
 
+@pytest.mark.parametrize("cookie", [None, "unknown-refresh"], ids=["absent", "unknown"])
+async def test_logout_without_known_session_still_clears_cookie(
+    client: AsyncClient, cookie: str | None
+) -> None:
+    headers = refresh_cookie_header(cookie) if cookie is not None else None
+    logged_out = await client.post("/auth/logout", headers=headers)
+
+    assert logged_out.status_code == 204, logged_out.text
+    cleared_cookie = read_set_cookie(logged_out)
+    assert cleared_cookie.value == "" and cleared_cookie["max-age"] == "0"
+
+
+@pytest.mark.parametrize("expired", [False, True], ids=["invalid", "expired"])
+async def test_logout_with_rejected_bearer_keeps_refresh_session(
+    client: AsyncClient,
+    make_user: MakeUser,
+    monkeypatch: pytest.MonkeyPatch,
+    expired: bool,
+) -> None:
+    session_access = await make_user("logout@example.com")
+    session_refresh = client.cookies[REFRESH_COOKIE]
+    access_token = "garbage"
+    if expired:
+        user_id, session_id = decode_access_token(
+            session_access["Authorization"].removeprefix("Bearer ")
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(get_settings(), "access_token_expire_minutes", -1)
+            access_token = create_access_token(user_id, session_id)
+
+    denied = await client.post(
+        "/auth/logout",
+        headers=bearer(access_token) | refresh_cookie_header(session_refresh),
+    )
+
+    assert denied.status_code == 401, denied.text
+    assert "set-cookie" not in denied.headers
+    assert (await client.get("/users/me", headers=session_access)).status_code == 200
+    refreshed = await client.post(
+        "/auth/refresh", headers=refresh_cookie_header(session_refresh)
+    )
+    assert refreshed.status_code == 200, refreshed.text
+
+
 @pytest.mark.parametrize("route", ["login", "refresh", "logout"])
 @pytest.mark.parametrize(
     "origin", ["https://untrusted.example", None], ids=["foreign", "missing"]

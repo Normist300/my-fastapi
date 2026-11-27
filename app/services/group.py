@@ -1,17 +1,17 @@
 import logging
 import uuid
 
-from app.db.models.group import Group
-from app.db.schemas import GroupCreate, GroupMemberRead, GroupRead, GroupUpdate
-from app.core.uow import AbstractUnitOfWork
 from app.core.exceptions import (
+    GroupAccessDenied,
     GroupAlreadyExists,
+    GroupMemberAlreadyExists,
     GroupMemberNotFound,
     GroupNotFound,
-    GroupAccessDenied,
-    GroupMemberAlreadyExists,
     UserNotFound,
 )
+from app.core.uow import AbstractUnitOfWork
+from app.db.models.group import Group
+from app.db.schemas import GroupCreate, GroupMemberRead, GroupRead, GroupUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -77,15 +77,21 @@ class GroupService:
             )
             return [GroupMemberRead.model_validate(member) for member in members]
 
-    async def update_group(self, owner_id: uuid.UUID, group_id: uuid.UUID, data: GroupUpdate) -> GroupRead:
+    async def update_group(
+        self, owner_id: uuid.UUID, group_id: uuid.UUID, data: GroupUpdate
+    ) -> GroupRead:
         async with self.uow:
             group = await self._get_group_and_ensure_owner(owner_id, group_id)
-            if "name" in data.model_fields_set and data.name != group.name:
-                if await self.uow.group.get_by_name(data.name) is not None:
-                    raise GroupAlreadyExists(data.name)
+            if (
+                "name" in data.model_fields_set
+                and data.name != group.name
+                and await self.uow.group.get_by_name(data.name) is not None
+            ):
+                raise GroupAlreadyExists(data.name)
 
             for field, value in data.model_dump(exclude_unset=True).items():
                 setattr(group, field, value)
+            await self.uow.group.save_name(group)
             await self.uow.commit()
 
             logger.info(
