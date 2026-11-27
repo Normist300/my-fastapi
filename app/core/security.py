@@ -38,11 +38,12 @@ def create_access_token(user_id: uuid.UUID, session_id: uuid.UUID) -> str:
     )
 
 
-def decode_access_token(token: str) -> tuple[uuid.UUID, uuid.UUID]:
+def decode_access_token(access_token: str) -> tuple[uuid.UUID, uuid.UUID]:
+    """Проверяет access-токен и возвращает (user_id, session_id)."""
     settings = get_settings()
     try:
         payload = jwt.decode(
-            token,
+            access_token,
             settings.secret_key.get_secret_value(),
             algorithms=[ALGORITHM],
             options={"require": ["exp", "sub", "sid"]},
