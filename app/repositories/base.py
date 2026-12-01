@@ -1,10 +1,21 @@
 import uuid
 from abc import ABC, abstractmethod
 
+from asyncpg import UniqueViolationError  # type: ignore[import-untyped]
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.base import Base
+
+
+def is_unique_violation(exc: IntegrityError, constraint_name: str) -> bool:
+    original = exc.orig
+    cause = original.__cause__ if original is not None else None
+    return (
+        isinstance(cause, UniqueViolationError)
+        and getattr(cause, "constraint_name", None) == constraint_name
+    )
 
 
 class AbstractRepository[ModelType: Base](ABC):

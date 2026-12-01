@@ -1,13 +1,16 @@
-from abc import abstractmethod
 import uuid
+from abc import abstractmethod
 
-from asyncpg import UniqueViolationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.db.models import User
-from app.repositories.base import AbstractRepository, SQLAlchemyRepository
 from app.core.exceptions import UserAlreadyExistsRepo
+from app.db.models import User
+from app.repositories.base import (
+    AbstractRepository,
+    SQLAlchemyRepository,
+    is_unique_violation,
+)
 
 
 class AbstractUserRepository(AbstractRepository[User]):
@@ -25,15 +28,8 @@ class SQLAlchemyUserRepository(SQLAlchemyRepository[User], AbstractUserRepositor
         try:
             return await super().add_one(obj)
         except IntegrityError as exc:
-            original = exc.orig
-            cause = original.__cause__ if original is not None else None
-
-            if (
-                isinstance(cause, UniqueViolationError) # Ошибка вызвана нарушением уникальности (уже существует с таким значением)
-                and getattr(cause, "constraint_name", None) == "ix_user_email" # Ошибка именно из-за email
-            ):
+            if is_unique_violation(exc, "ix_user_email"):
                 raise UserAlreadyExistsRepo(obj.email) from exc
-
             raise
 
     async def get_by_email(self, email: str) -> User | None:

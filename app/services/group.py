@@ -91,7 +91,7 @@ class GroupService:
 
             for field, value in data.model_dump(exclude_unset=True).items():
                 setattr(group, field, value)
-            await self.uow.group.save_name(group)
+            await self.uow.group.save_changes(group)
             await self.uow.commit()
 
             logger.info(
